@@ -2,15 +2,15 @@
  * CMECharts — visualizes CME analysis data with two Recharts charts.
  *
  * Charts:
- *   1. Speed Over Time — LineChart of CME speed (km/s) vs. event date.
- *   2. Type Distribution — PieChart breakdown of CME types (S/C/O/R/ER).
+ *   1. Speed Over Time — discrete CME speed observations (km/s) vs. event date.
+ *   2. Type Distribution — PieChart breakdown including unknown classifications.
  *
  * Renders nothing (null) when cmeAnalysis is empty or undefined.
  */
 import {
   ResponsiveContainer,
-  LineChart,
-  Line,
+  ScatterChart,
+  Scatter,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -20,7 +20,8 @@ import {
   Cell,
   Legend,
 } from 'recharts'
-import { formatDate, formatSpeed } from '../../utils/formatters'
+import { formatSpeed } from '../../utils/formatters'
+import { buildSpeedData, buildTypeData, CME_CHART_TYPE_LABELS } from '../../utils/cmeChartData'
 
 // ─── Chart theme tokens (matches the dark UI palette) ────────────────────────
 const GRID_COLOR   = '#1e293b'
@@ -35,13 +36,6 @@ const TYPE_COLORS = {
   O:  '#fb923c', // orange-400
   R:  '#f87171', // red-400
   ER: '#c084fc', // purple-400
-}
-const TYPE_LABELS = {
-  S:  'Slow',
-  C:  'Common',
-  O:  'Occasional',
-  R:  'Rare',
-  ER: 'Extremely Rare',
 }
 
 // ─── Custom Tooltips ──────────────────────────────────────────────────────────
@@ -83,34 +77,11 @@ function PieTooltip({ active, payload }) {
         color: '#cbd5e1',
       }}
     >
-      <p style={{ fontWeight: 600, marginBottom: 4 }}>{TYPE_LABELS[name] ?? name}</p>
+      <p style={{ fontWeight: 600, marginBottom: 4 }}>{CME_CHART_TYPE_LABELS[name] ?? name}</p>
       <p>Count: <strong>{value}</strong></p>
       <p>Share: <strong>{(percent * 100).toFixed(1)}%</strong></p>
     </div>
   )
-}
-
-// ─── Data helpers ─────────────────────────────────────────────────────────────
-
-function buildSpeedData(cmeAnalysis) {
-  return cmeAnalysis
-    .filter((a) => a.speed != null)
-    .map((a) => ({
-      activityID: a.associatedCMEID ?? a.id ?? '—',
-      date: formatDate(a.time21_5),
-      speed: Math.round(a.speed),
-      rawTime: new Date(a.time21_5 ?? 0).getTime(),
-    }))
-    .sort((a, b) => a.rawTime - b.rawTime)
-}
-
-function buildTypeData(cmeAnalysis) {
-  const counts = {}
-  cmeAnalysis.forEach((a) => {
-    const t = a.type ?? 'S'
-    counts[t] = (counts[t] ?? 0) + 1
-  })
-  return Object.entries(counts).map(([name, value]) => ({ name, value }))
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -132,25 +103,24 @@ export default function CMECharts({ cmeAnalysis }) {
         <h3 className="text-sm font-semibold text-slate-300 mb-1">
           CME Speed Over Time
         </h3>
-        <p className="text-xs text-slate-500 mb-4">km/s per event in selected range</p>
+        <p className="text-xs text-slate-500 mb-4">One point per event; speed in km/s and date in UTC</p>
         {speedData.length === 0 ? (
           <p className="text-xs text-slate-600 py-8 text-center">No speed data available</p>
         ) : (
-          <ResponsiveContainer width="100%" height={220}>
-            <LineChart data={speedData} margin={{ top: 4, right: 16, left: 0, bottom: 4 }}>
-              <defs>
-                <linearGradient id="speedGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%"  stopColor="#f59e0b" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#f59e0b" stopOpacity={0}   />
-                </linearGradient>
-              </defs>
+          <div role="img" aria-label="Scatter plot of individual CME speed measurements in kilometers per second over event date in UTC">
+            <ResponsiveContainer width="100%" height={220}>
+              <ScatterChart margin={{ top: 4, right: 16, left: 0, bottom: 4 }}>
               <CartesianGrid stroke={GRID_COLOR} strokeDasharray="3 3" vertical={false} />
               <XAxis
-                dataKey="date"
+                dataKey="rawTime"
+                type="number"
+                domain={['dataMin', 'dataMax']}
+                tickFormatter={(value) => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}
                 tick={{ fill: AXIS_COLOR, fontSize: 11 }}
                 tickLine={false}
                 axisLine={{ stroke: GRID_COLOR }}
                 interval="preserveStartEnd"
+                name="Date (UTC)"
               />
               <YAxis
                 tick={{ fill: AXIS_COLOR, fontSize: 11 }}
@@ -158,18 +128,19 @@ export default function CMECharts({ cmeAnalysis }) {
                 axisLine={false}
                 width={52}
                 tickFormatter={(v) => `${v.toLocaleString()}`}
+                name="Speed (km/s)"
               />
               <Tooltip content={<SpeedTooltip />} />
-              <Line
-                type="monotone"
+              <Scatter
+                name="CME speed"
+                data={speedData}
                 dataKey="speed"
-                stroke="#f59e0b"
-                strokeWidth={2}
-                dot={{ r: 3, fill: '#f59e0b', strokeWidth: 0 }}
-                activeDot={{ r: 5 }}
+                fill="#f59e0b"
+                shape="circle"
               />
-            </LineChart>
-          </ResponsiveContainer>
+              </ScatterChart>
+            </ResponsiveContainer>
+          </div>
         )}
       </div>
 
@@ -205,7 +176,7 @@ export default function CMECharts({ cmeAnalysis }) {
               <Legend
                 formatter={(value) => (
                   <span style={{ color: '#94a3b8', fontSize: 12 }}>
-                    {TYPE_LABELS[value] ?? value}
+                    {CME_CHART_TYPE_LABELS[value] ?? value}
                   </span>
                 )}
                 iconSize={10}

@@ -2,30 +2,25 @@
  * Dashboard — main page of the Solar CME Monitor.
  *
  * Layout:
- *   1. Page header with title + last-updated timestamp + refresh button + sync indicator
+ *   1. Page header with title + last-updated timestamp + refresh button
  *   2. Summary stats (CMEStats)
  *   3. Filter controls (CMEFilters)
  *   4. CME event grid (CMEList)
  *
- * Auto-sync: after every successful NASA fetch, new CME events are upserted
- * to Supabase using Promise.allSettled (one failure never blocks others).
- * A session-scoped Set deduplicates upserts within the same browser session.
- * If Supabase is not configured the sync path is skipped entirely and the
- * Dashboard works in read-only NASA-API mode.
+ * CME history persistence is handled by a scheduled server-side Edge Function.
+ * The browser only reads the public CME history and never writes to the database.
  */
-import { useRef, useCallback, useState, useMemo } from 'react'
-import { RefreshCw, Database } from 'lucide-react'
+import { lazy, Suspense, useMemo } from 'react'
+import { RefreshCw } from 'lucide-react'
 import CMEStats from '../components/cme/CMEStats'
 import CMEList from '../components/cme/CMEList'
 import CMEFilters from '../components/cme/CMEFilters'
-import CMECharts from '../components/cme/CMECharts'
 import { useCMEData } from '../hooks/useCMEData'
-import { useSupabaseCME } from '../hooks/useSupabase'
 import { useFilters } from '../hooks/useFilters'
 import { formatDateTime } from '../utils/formatters'
-import { isSupabaseConfigured } from '../services/supabase'
-import { withRetry } from '../utils/retry'
-import { matchAnalysis } from '../utils/matchAnalysis'
+import { filterDashboardData } from '../utils/filterDashboardData'
+
+const CMECharts = lazy(() => import('../components/cme/CMECharts'))
 
 export default function Dashboard() {
   const {
@@ -34,97 +29,35 @@ export default function Dashboard() {
     minSpeed,  setMinSpeed,
     cmeType,   setCmeType,
     dateRange,
+    hasActiveClientFilters,
     filterCMEAnalysis,
   } = useFilters()
 
-  const { saveCMEEvent } = useSupabaseCME()
-
-  // syncedIds ref: used for O(1) dedup check without triggering re-renders.
-  const syncedIds = useRef(new Set())
-
-  // savedIds state: the Set rendered into CMECard "Saved ✓" badges.
-  // Separate from the ref so reads during render are lint-safe.
-  const [savedIds, setSavedIds] = useState(() => new Set())
-
-  // Sync indicator state: how many new events were saved in the last sync run.
-  const [syncCount, setSyncCount] = useState(null)
-
-  /**
-   * Build the Supabase row shape by merging a CME record with its matching
-   * CMEAnalysis record (matched via associatedCMEID).
-   * @param {Object} cme
-   * @param {Array}  analysisList
-   * @returns {Object}
-   */
-  function buildRow(cme, analysisList) {
-    const analysis = matchAnalysis(analysisList, cme.activityID, cme.startTime)
-    return {
-      activity_id:       cme.activityID,
-      start_time:        cme.startTime,
-      source_location:   cme.sourceLocation    ?? null,
-      active_region_num: cme.activeRegionNum   ?? null,
-      link:              cme.link              ?? null,
-      note:              cme.note              ?? null,
-      catalog:           cme.catalog           ?? null,
-      speed:             analysis?.speed       ?? null,
-      half_angle:        analysis?.halfAngle   ?? null,
-      cme_type:          analysis?.type        ?? null,
-    }
-  }
-
-  /**
-   * syncToSupabase — called by useCMEData after every successful fetch.
-   * Skipped silently when Supabase is not configured.
-   * Errors from individual upserts are console.warn'd, never surfaced to users.
-   */
-  const syncToSupabase = useCallback(async (result) => {
-    if (!isSupabaseConfigured()) return
-
-    const { cme = [], cmeAnalysis = [] } = result
-
-    // Only process CMEs not yet synced in this session
-    const newCMEs = cme.filter((c) => !syncedIds.current.has(c.activityID))
-    if (!newCMEs.length) return
-
-    const rows = newCMEs.map((c) => buildRow(c, cmeAnalysis))
-
-    const outcomes = await Promise.allSettled(
-      rows.map((row) => withRetry(() => saveCMEEvent(row)))
-    )
-
-    let saved = 0
-    const newlySavedIds = []
-    outcomes.forEach((outcome, i) => {
-      const actId = rows[i].activity_id
-      if (outcome.status === 'fulfilled' && !outcome.value?.error) {
-        syncedIds.current.add(actId)
-        newlySavedIds.push(actId)
-        saved++
-      } else {
-        // Log but don't add to set — will be retried next fetch
-        const reason = outcome.reason ?? outcome.value?.error
-        console.warn(`[Sync] Failed to save ${actId}:`, reason)
-      }
-    })
-
-    if (saved > 0) {
-      setSavedIds((prev) => {
-        const next = new Set(prev)
-        newlySavedIds.forEach((id) => next.add(id))
-        return next
-      })
-      setSyncCount(saved)
-    }
-  }, [saveCMEEvent])
-
-  const { data, loading, error, lastFetched, refetch } = useCMEData(dateRange, syncToSupabase)
+  const {
+    data, loading, error, partialErrors, lastFetched, status, refetch,
+  } = useCMEData(dateRange)
 
   // Apply client-side filters to analysis data (speed/type filters)
   // Date filter is applied server-side via API params
-  const filteredAnalysis = useMemo(
-    () => filterCMEAnalysis(data.cmeAnalysis),
-    [filterCMEAnalysis, data.cmeAnalysis]
+  const { cme: filteredCME, cmeAnalysis: filteredAnalysis } = useMemo(
+    () => filterDashboardData(data.cme, data.cmeAnalysis, filterCMEAnalysis, hasActiveClientFilters),
+    [data.cme, data.cmeAnalysis, filterCMEAnalysis, hasActiveClientFilters]
   )
+
+  const filteredDashboardData = useMemo(() => ({
+    ...data,
+    cme: filteredCME,
+    cmeAnalysis: filteredAnalysis,
+  }), [data, filteredCME, filteredAnalysis])
+
+  const cmeError = partialErrors.cme ?? (status === 'error' || status === 'stale' ? error : null)
+  const failedSources = Object.keys(partialErrors)
+  const sourceLabels = {
+    cme: 'CME',
+    cmeAnalysis: 'CME analysis',
+    gst: 'geomagnetic storms',
+    flr: 'solar flares',
+  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
@@ -139,18 +72,12 @@ export default function Dashboard() {
         </div>
         <div className="flex items-center gap-3">
 
-          {/* Last-updated + sync indicator */}
+          {/* Last successful data refresh */}
           {lastFetched && (
-            <div className="hidden sm:flex flex-col items-end gap-0.5">
+            <div className="hidden sm:block text-right">
               <p className="text-xs text-slate-500">
                 Updated {formatDateTime(lastFetched.toISOString())}
               </p>
-              {isSupabaseConfigured() && syncCount !== null && (
-                <p className="text-xs text-emerald-400/80 flex items-center gap-1">
-                  <Database size={11} aria-hidden="true" />
-                  {syncCount} synced to history
-                </p>
-              )}
             </div>
           )}
 
@@ -172,11 +99,29 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {(status === 'error' || status === 'stale') && (
+        <div role="alert" className="rounded-lg border border-red-400/20 bg-red-500/5 p-3 text-sm text-red-300">
+          {status === 'stale' && lastFetched
+            ? `Refresh failed. Showing the last successful data from ${formatDateTime(lastFetched.toISOString())}. `
+            : 'NASA DONKI could not be reached. '}
+          {error}
+        </div>
+      )}
+      {status === 'partial' && (
+        <div role="status" className="rounded-lg border border-amber-400/20 bg-amber-500/5 p-3 text-sm text-amber-300">
+          Some NASA DONKI sources could not be refreshed ({failedSources.map((source) => sourceLabels[source] ?? source).join(', ')}). Displayed values may be incomplete.
+        </div>
+      )}
+
       {/* ── Stats ── */}
-      <CMEStats data={data} />
+      <CMEStats data={filteredDashboardData} />
 
       {/* ── Charts ── */}
-      <CMECharts cmeAnalysis={data.cmeAnalysis} />
+      {filteredAnalysis.length > 0 && (
+        <Suspense fallback={<div aria-hidden="true" className="min-h-56" />}>
+          <CMECharts cmeAnalysis={filteredAnalysis} />
+        </Suspense>
+      )}
 
       {/* ── Filters ── */}
       <section
@@ -201,37 +146,18 @@ export default function Dashboard() {
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-semibold text-white">
             CME Events
-            {!loading && data.cme.length > 0 && (
+            {!loading && filteredCME.length > 0 && (
               <span className="ml-2 text-base font-normal text-slate-400">
-                ({data.cme.length})
+                ({filteredCME.length})
               </span>
             )}
           </h3>
         </div>
         <CMEList
-          cmeData={data.cme}
+          cmeData={filteredCME}
           cmeAnalysis={filteredAnalysis}
           loading={loading}
-          error={error}
-          savedIds={savedIds}
-          onManualSave={(cme) => {
-            const row = buildRow(cme, data.cmeAnalysis)
-            saveCMEEvent(row)
-              .then(({ error: sbErr }) => {
-                if (!sbErr) {
-                  syncedIds.current.add(cme.activityID)
-                  setSavedIds((prev) => {
-                    const next = new Set(prev)
-                    next.add(cme.activityID)
-                    return next
-                  })
-                  setSyncCount((n) => (n ?? 0) + 1)
-                } else {
-                  console.warn('[ManualSave] Supabase error:', sbErr)
-                }
-              })
-              .catch((e) => console.warn('[ManualSave] Unexpected error:', e))
-          }}
+          error={cmeError}
         />
       </section>
 

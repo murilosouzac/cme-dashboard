@@ -21,11 +21,24 @@ jobs:
           node-version: 20
           cache: npm
 
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
       - name: Install dependencies
         run: npm ci
 
       - name: Run tests
         run: npm test
+
+      - name: Run lint
+        run: npm run lint
+
+      - name: Check Edge Functions
+        run: |
+          deno check --no-lock supabase/functions/donki-proxy/index.ts
+          deno check --no-lock supabase/functions/donki-sync/index.ts
 
       - name: Build for production
         run: npm run build

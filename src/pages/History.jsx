@@ -4,24 +4,22 @@
  * Features:
  *   - Setup prompt when Supabase is not configured
  *   - Skeleton loader on first load; spinner on refetch
- *   - Client-side sort (Start Time, Speed, Type) and text search
+ *   - Server-side search, sort, and pagination across the full history
  *   - Tooltips on "—" cells explaining missing NASA data
  *   - "Load more" pagination (PAGE_SIZE rows per page via useSupabaseCME)
  */
-import { useState, useMemo } from 'react'
+import { useState } from 'react'
 import { Database, Inbox, RefreshCw, ChevronUp, ChevronDown, ChevronsUpDown, Search } from 'lucide-react'
 import { useSupabaseCME } from '../hooks/useSupabase'
 import { isSupabaseConfigured } from '../services/supabase'
 import TableSkeleton from '../components/ui/TableSkeleton'
 import LoadingSpinner from '../components/ui/LoadingSpinner'
 import { formatDateTime, formatSpeed } from '../utils/formatters'
+import { useDebounce } from '../hooks/useDebounce'
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const NASA_MISSING_TOOLTIP = 'NASA did not report this value for this event'
-
-// Columns that support sorting
-const SORTABLE_COLUMNS = ['start_time', 'speed', 'cme_type']
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
@@ -87,14 +85,15 @@ function MissingCell({ value, className = '' }) {
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function History() {
-  const { records, loading, loadingMore, error, hasMore, refetch, loadMore } = useSupabaseCME()
-
-  // Sort state
   const [sortKey, setSortKey] = useState('start_time')
   const [sortDir, setSortDir] = useState('desc')
-
-  // Search / filter state
   const [search, setSearch] = useState('')
+  const debouncedSearch = useDebounce(search, 300)
+  const { records, loading, loadingMore, error, hasMore, refetch, loadMore } = useSupabaseCME({
+    searchTerm: debouncedSearch,
+    sortKey,
+    sortDir,
+  })
 
   // Show setup prompt when Supabase is not configured
   if (!isSupabaseConfigured()) {
@@ -104,35 +103,6 @@ export default function History() {
       </div>
     )
   }
-
-  // ── Derived: filtered + sorted records ──
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  const processedRecords = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    const filtered = q
-      ? records.filter(
-          (r) =>
-            r.activity_id?.toLowerCase().includes(q) ||
-            r.cme_type?.toLowerCase().includes(q)
-        )
-      : records
-
-    return [...filtered].sort((a, b) => {
-      let av = a[sortKey] ?? ''
-      let bv = b[sortKey] ?? ''
-
-      // Numeric sort for speed
-      if (sortKey === 'speed') {
-        av = av ?? -Infinity
-        bv = bv ?? -Infinity
-        return sortDir === 'asc' ? av - bv : bv - av
-      }
-
-      // String / date sort
-      const cmp = String(av).localeCompare(String(bv))
-      return sortDir === 'asc' ? cmp : -cmp
-    })
-  }, [records, search, sortKey, sortDir])
 
   function handleSortClick(column) {
     if (sortKey === column) {
@@ -200,15 +170,19 @@ export default function History() {
           <div className="w-16 h-16 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-500 mx-auto mb-4">
             <Inbox size={28} aria-hidden="true" />
           </div>
-          <p className="text-slate-300 font-semibold">No records in database</p>
+          <p className="text-slate-300 font-semibold">
+            {debouncedSearch ? 'No matching CME events' : 'No records in database'}
+          </p>
           <p className="text-slate-500 text-sm mt-1">
-            Records will appear here once CME events are saved from the Dashboard.
+            {debouncedSearch
+              ? 'Try another activity ID, type, or source location.'
+              : 'Records will appear after the scheduled server-side sync runs.'}
           </p>
         </div>
       )}
 
       {/* ── Search + Table ── */}
-      {records.length > 0 && (
+      {(records.length > 0 || debouncedSearch) && (
         <>
           {/* Search bar */}
           <div className="relative max-w-sm">
@@ -217,12 +191,16 @@ export default function History() {
               className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
               aria-hidden="true"
             />
+            <label className="sr-only" htmlFor="history-search">
+              Search all CME history by activity ID, type, or source location
+            </label>
             <input
               id="history-search"
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by ID or type…"
+              aria-label="Search all CME history by activity ID, type, or source location"
+              placeholder="Search all history by ID, type, or location…"
               className="
                 w-full pl-8 pr-3 py-2 text-sm rounded-lg
                 bg-slate-800 border border-slate-700 text-slate-200
@@ -245,25 +223,28 @@ export default function History() {
                         text-left px-4 py-3 text-slate-400 font-medium text-xs uppercase tracking-wide
                         ${sortable ? 'cursor-pointer select-none hover:text-slate-200 transition-colors' : ''}
                       `}
-                      onClick={sortable ? () => handleSortClick(key) : undefined}
                       aria-sort={
                         sortable && sortKey === key
                           ? sortDir === 'asc' ? 'ascending' : 'descending'
                           : undefined
                       }
                     >
-                      <span className="flex items-center gap-1">
-                        {label}
-                        {sortable && (
+                      {sortable ? (
+                        <button
+                          type="button"
+                          onClick={() => handleSortClick(key)}
+                          className="flex items-center gap-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400 rounded"
+                        >
+                          {label}
                           <SortIcon column={key} sortKey={sortKey} sortDir={sortDir} />
-                        )}
-                      </span>
+                        </button>
+                      ) : label}
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/80">
-                {processedRecords.map((record) => (
+                {records.map((record) => (
                   <tr
                     key={record.id}
                     className="hover:bg-slate-800/30 transition-colors duration-150"
@@ -291,11 +272,9 @@ export default function History() {
             {/* Footer: record count + load more */}
             <div className="px-4 py-3 border-t border-slate-800 bg-slate-900/30 flex items-center justify-between gap-4">
               <p className="text-xs text-slate-500">
-                {processedRecords.length === records.length
-                  ? `Showing ${records.length} record${records.length !== 1 ? 's' : ''}`
-                  : `Showing ${processedRecords.length} of ${records.length} records`}
+                {`Showing ${records.length}${debouncedSearch ? ' matching' : ''} record${records.length !== 1 ? 's' : ''}`}
               </p>
-              {hasMore && !search && (
+              {hasMore && (
                 <button
                   id="btn-history-load-more"
                   type="button"

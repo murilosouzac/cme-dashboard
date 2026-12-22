@@ -1,95 +1,98 @@
-/**
- * useCMEData — fetches all space weather data from NASA DONKI API.
- *
- * Re-fetches automatically whenever startDate or endDate changes.
- * Exposes a `refetch` function for manual refresh (e.g., refresh button).
- *
- * @param {{ startDate: string, endDate: string } | undefined} dateRange
- * @param {((result: { cme: Array, cmeAnalysis: Array, gst: Array, flr: Array }) => void) | undefined} onDataFetched
- *   Optional callback fired after every successful fetch. Used by Dashboard
- *   to sync fresh data to Supabase without coupling this hook to persistence.
- */
-import { useState, useEffect, useCallback, useRef } from 'react'
+/** Fetch NASA DONKI datasets while retaining prior or explicitly stale cache data. */
+import { useState, useEffect, useCallback } from 'react'
 import { fetchAllSpaceWeather, getDefaultDateRange } from '../services/api'
 
-/**
- * @param {{ startDate: string, endDate: string } | undefined} dateRange
- * @param {Function | undefined} onDataFetched
- * @returns {{
- *   data: { cme: Array, cmeAnalysis: Array, gst: Array, flr: Array },
- *   loading: boolean,
- *   error: string | null,
- *   lastFetched: Date | null,
- *   refetch: () => void,
- * }}
- */
-export function useCMEData(dateRange, onDataFetched) {
-  const [data, setData] = useState({
-    cme: [],
-    cmeAnalysis: [],
-    gst: [],
-    flr: [],
-  })
+const EMPTY_DATA = { cme: [], cmeAnalysis: [], gst: [], flr: [] }
+
+function hasData(data) {
+  return Object.values(data).some((items) => Array.isArray(items) && items.length > 0)
+}
+
+function describeErrors(errors) {
+  if (errors && Object.keys(errors).length) return Object.values(errors).join('; ')
+  return null
+}
+
+function getFetchedAt(result) {
+  if (result?._cachedAt) {
+    const cachedAt = new Date(result._cachedAt)
+    if (Number.isFinite(cachedAt.getTime())) return cachedAt
+  }
+  return new Date()
+}
+
+function selectDatasets(result) {
+  return {
+    cme: result.cme,
+    cmeAnalysis: result.cmeAnalysis,
+    gst: result.gst,
+    flr: result.flr,
+  }
+}
+
+function mergeDatasets(previous, result) {
+  const received = selectDatasets(result)
+  if (result.stale) return received
+  const errors = result.errors ?? {}
+  return Object.fromEntries(Object.entries(received).map(([dataset, items]) => [
+    dataset,
+    errors[dataset] ? previous[dataset] : items,
+  ]))
+}
+
+export function useCMEData(dateRange) {
+  const [data, setData] = useState(EMPTY_DATA)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [partialErrors, setPartialErrors] = useState({})
   const [lastFetched, setLastFetched] = useState(null)
+  const [usingStaleCache, setUsingStaleCache] = useState(false)
 
-  // Keep the latest onDataFetched in a ref so the IIFE always calls the
-  // current version without needing it in the dependency array.
-  const onDataFetchedRef = useRef(onDataFetched)
-  useEffect(() => {
-    onDataFetchedRef.current = onDataFetched
-  })
-
-  // Destructure to get stable primitive deps
   const startDate = dateRange?.startDate
   const endDate = dateRange?.endDate
 
-  /**
-   * Manual refetch exposed to consumers (e.g. Refresh button).
-   * Kept as useCallback so it has a stable reference.
-   */
   const refetch = useCallback(async () => {
     setLoading(true)
     setError(null)
+    setPartialErrors({})
     try {
-      const range =
-        startDate && endDate
-          ? { startDate, endDate }
-          : getDefaultDateRange()
+      const range = startDate && endDate
+        ? { startDate, endDate }
+        : getDefaultDateRange()
       const result = await fetchAllSpaceWeather(range)
-      setData(result)
-      setLastFetched(new Date())
-      onDataFetchedRef.current?.(result)
+      setData((previous) => mergeDatasets(previous, result))
+      setUsingStaleCache(result.stale === true)
+      setPartialErrors(result.stale ? {} : result.errors ?? {})
+      setError(result.stale ? describeErrors(result.errors) ?? 'Showing the last cached NASA DONKI data.' : null)
+      setLastFetched(getFetchedAt(result))
     } catch (err) {
-      setError(err.message || 'Failed to fetch space weather data from NASA')
+      setError(describeErrors(err.errors) ?? err.message ?? 'Failed to fetch NASA DONKI data')
     } finally {
       setLoading(false)
     }
   }, [startDate, endDate])
 
-  // Trigger an initial (and re-triggered) fetch via an inline async IIFE.
-  // This satisfies react-hooks/set-state-in-effect: the effect body itself
-  // does not call setState — the IIFE does, asynchronously.
   useEffect(() => {
     let cancelled = false
     ;(async () => {
       setLoading(true)
       setError(null)
+      setPartialErrors({})
       try {
-        const range =
-          startDate && endDate
-            ? { startDate, endDate }
-            : getDefaultDateRange()
+        const range = startDate && endDate
+          ? { startDate, endDate }
+          : getDefaultDateRange()
         const result = await fetchAllSpaceWeather(range)
         if (!cancelled) {
-          setData(result)
-          setLastFetched(new Date())
-          onDataFetchedRef.current?.(result)
+          setData((previous) => mergeDatasets(previous, result))
+          setUsingStaleCache(result.stale === true)
+          setPartialErrors(result.stale ? {} : result.errors ?? {})
+          setError(result.stale ? describeErrors(result.errors) ?? 'Showing the last cached NASA DONKI data.' : null)
+          setLastFetched(getFetchedAt(result))
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err.message || 'Failed to fetch space weather data from NASA')
+          setError(describeErrors(err.errors) ?? err.message ?? 'Failed to fetch NASA DONKI data')
         }
       } finally {
         if (!cancelled) setLoading(false)
@@ -98,5 +101,16 @@ export function useCMEData(dateRange, onDataFetched) {
     return () => { cancelled = true }
   }, [startDate, endDate])
 
-  return { data, loading, error, lastFetched, refetch }
+  const stale = usingStaleCache || Boolean(error && (hasData(data) || lastFetched))
+  const status = loading
+    ? 'loading'
+    : error
+      ? stale ? 'stale' : 'error'
+      : Object.keys(partialErrors).length
+        ? 'partial'
+        : lastFetched
+          ? 'success'
+          : 'empty'
+
+  return { data, loading, error, partialErrors, lastFetched, status, refetch }
 }

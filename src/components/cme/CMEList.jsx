@@ -2,15 +2,14 @@
  * CMEList — renders a responsive grid of CMECard components.
  *
  * Handles loading, error, and empty states so CMECard stays simple.
- * Matches CME events to their CMEAnalysis data by activityID.
+ * Matches CME events to CMEAnalysis only by a unique exact associatedCMEID.
  */
 import { AlertTriangle, Inbox } from 'lucide-react'
 import CMECard from './CMECard'
 import LoadingSpinner from '../ui/LoadingSpinner'
 import { matchAnalysis } from '../../utils/matchAnalysis'
 
-// Analysis matching is handled by the shared matchAnalysis utility
-// (exact ID match with time-proximity fallback). See utils/matchAnalysis.js.
+// Analysis matching is by unique exact associatedCMEID only.
 
 /**
  * @param {{
@@ -18,8 +17,6 @@ import { matchAnalysis } from '../../utils/matchAnalysis'
  *   cmeAnalysis: Array,
  *   loading: boolean,
  *   error: string | null,
- *   savedIds?: Set<string>,
- *   onManualSave?: (cme: Object) => void,
  * }} props
  */
 export default function CMEList({
@@ -27,16 +24,14 @@ export default function CMEList({
   cmeAnalysis = [],
   loading,
   error,
-  savedIds,
-  onManualSave,
 }) {
   // ── Loading ──
-  if (loading) {
+  if (loading && !cmeData.length) {
     return <LoadingSpinner text="Fetching CME data from NASA DONKI…" />
   }
 
   // ── Error ──
-  if (error) {
+  if (error && !cmeData.length) {
     return (
       <div className="flex flex-col items-center justify-center py-16 gap-4 text-center">
         <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-400/30 flex items-center justify-center text-red-400">
@@ -73,16 +68,24 @@ export default function CMEList({
   )
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-      {sorted.map((cme) => (
-        <CMECard
-          key={cme.activityID}
-          cme={cme}
-          analysis={matchAnalysis(cmeAnalysis, cme.activityID, cme.startTime)}
-          saved={savedIds?.has(cme.activityID) ?? false}
-          onSave={onManualSave}
-        />
-      ))}
-    </div>
+    <>
+      {error && (
+        <div role="status" className="mb-4 rounded-lg border border-amber-400/20 bg-amber-500/5 p-3 text-sm text-amber-300">
+          The latest refresh failed. Showing the last available CME events.
+        </div>
+      )}
+      {loading && (
+        <p role="status" className="mb-3 text-xs text-slate-500">Refreshing CME data…</p>
+      )}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        {sorted.map((cme) => (
+          <CMECard
+            key={cme.activityID}
+            cme={cme}
+            analysis={matchAnalysis(cmeAnalysis, cme.activityID, cme.startTime)}
+          />
+        ))}
+      </div>
+    </>
   )
 }

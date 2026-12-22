@@ -33,7 +33,6 @@ function sanitizeHeaderValue(value) {
     // read/copied through a Latin-1-assuming step. Each of those 3 chars is
     // itself a valid Latin-1 codepoint, so the range filter below won't catch
     // them — they have to be stripped explicitly, as a literal sequence.
-    // eslint-disable-next-line no-control-regex
     .replace(/\u00EF\u00BB\u00BF/g, '')
     .trim()
     // eslint-disable-next-line no-control-regex

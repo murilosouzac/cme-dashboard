@@ -1,159 +1,112 @@
-/**
- * useSupabaseCME — reads and writes CME event records from Supabase PostgreSQL.
- *
- * If Supabase is not configured (missing env vars), the hook returns an
- * informative error message without throwing. The configuration check is
- * evaluated once at initialization (useState initializer) so no setState
- * call is needed inside a useEffect body.
- *
- * Pagination: records are fetched in pages of PAGE_SIZE rows, ordered by
- * start_time descending. Call `loadMore()` to append the next page.
- * `hasMore` is false once a page returns fewer rows than PAGE_SIZE.
- */
-import { useState, useEffect, useCallback } from 'react'
+/** Read-only, server-paginated access to CME events in Supabase. */
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase, isSupabaseConfigured } from '../services/supabase'
 
 const UNCONFIGURED_MSG =
   'Supabase not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local'
-
 const PAGE_SIZE = 50
+const SELECT_COLUMNS = 'id, activity_id, start_time, speed, cme_type, source_location'
+const SORT_COLUMNS = new Set(['start_time', 'speed', 'cme_type'])
 
-/**
- * @returns {{
- *   records: Array,
- *   loading: boolean,
- *   loadingMore: boolean,
- *   error: string | null,
- *   hasMore: boolean,
- *   refetch: () => void,
- *   loadMore: () => void,
- *   saveCMEEvent: (event: Object) => Promise<{ data: any, error: any }>,
- * }}
- */
-export function useSupabaseCME() {
-  const [records, setRecords]       = useState([])
-  const [loading, setLoading]       = useState(false)
+/** Keep PostgREST's raw `or` expression syntax out of user-controlled input. */
+export function sanitizeCMEHistorySearch(value) {
+  return typeof value === 'string'
+    ? value.trim().slice(0, 100).replace(/[^a-z0-9 .:_/-]/gi, '').trim()
+    : ''
+}
+
+export function useSupabaseCME({ searchTerm = '', sortKey = 'start_time', sortDir = 'desc' } = {}) {
+  const [records, setRecords] = useState([])
+  const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
-  const [hasMore, setHasMore]       = useState(true)
-  const [page, setPage]             = useState(0)
-  // Pre-populate error if Supabase is unconfigured so we never need
-  // to call setError() synchronously inside a useEffect body.
-  const [error, setError] = useState(
-    () => isSupabaseConfigured() ? null : UNCONFIGURED_MSG
-  )
+  const [hasMore, setHasMore] = useState(true)
+  const [page, setPage] = useState(0)
+  const [error, setError] = useState(() => isSupabaseConfigured() ? null : UNCONFIGURED_MSG)
+  const requestVersion = useRef(0)
 
-  /**
-   * Fetch a single page from Supabase and either replace or append records.
-   * @param {number} pageIndex - 0-based page index
-   * @param {'replace' | 'append'} mode
-   */
+  const safeSearchTerm = sanitizeCMEHistorySearch(searchTerm)
+  const safeSortKey = SORT_COLUMNS.has(sortKey) ? sortKey : 'start_time'
+  const ascending = sortDir === 'asc'
+
   const fetchPage = useCallback(async (pageIndex, mode) => {
     if (!isSupabaseConfigured()) {
       setError(UNCONFIGURED_MSG)
       return
     }
 
+    const requestId = ++requestVersion.current
     const isFirstPage = mode === 'replace'
-    if (isFirstPage) {
-      setLoading(true)
-    } else {
-      setLoadingMore(true)
-    }
+    if (isFirstPage) setLoading(true)
+    else setLoadingMore(true)
     setError(null)
 
     try {
       const from = pageIndex * PAGE_SIZE
-      const to   = from + PAGE_SIZE - 1
-
-      const { data, error: sbError } = await supabase
+      const to = from + PAGE_SIZE - 1
+      let query = supabase
         .from('cme_events')
-        .select('*')
-        .order('start_time', { ascending: false })
+        .select(SELECT_COLUMNS)
+
+      if (safeSearchTerm) {
+        const pattern = `%${safeSearchTerm}%`
+        query = query.or(
+          `activity_id.ilike.${pattern},cme_type.ilike.${pattern},source_location.ilike.${pattern}`
+        )
+      }
+
+      query = query
+        .order(safeSortKey, { ascending, nullsFirst: false })
+        .order('id', { ascending: true })
         .range(from, to)
 
-      if (sbError) throw sbError
+      const { data, error: supabaseError } = await query
+      if (requestId !== requestVersion.current) return
+      if (supabaseError) throw supabaseError
 
       const rows = data ?? []
       setHasMore(rows.length === PAGE_SIZE)
-
-      if (mode === 'replace') {
+      if (isFirstPage) {
         setRecords(rows)
         setPage(0)
       } else {
-        setRecords((prev) => [...prev, ...rows])
+        setRecords((previous) => {
+          const knownIds = new Set(previous.map((record) => record.id))
+          return [...previous, ...rows.filter((record) => !knownIds.has(record.id))]
+        })
+        setPage(pageIndex)
       }
-    } catch (err) {
-      setError(err.message || 'Failed to fetch records from Supabase')
+    } catch (requestError) {
+      if (requestId === requestVersion.current) {
+        setError(requestError?.message || 'Failed to fetch records from Supabase')
+      }
     } finally {
-      setLoading(false)
-      setLoadingMore(false)
+      if (requestId === requestVersion.current) {
+        setLoading(false)
+        setLoadingMore(false)
+      }
     }
-  }, [])
+  }, [safeSearchTerm, safeSortKey, ascending])
 
-  /**
-   * Manual refetch — resets to page 0 and replaces all records.
-   */
-  const refetch = useCallback(() => {
-    setHasMore(true)
-    fetchPage(0, 'replace')
+  useEffect(() => {
+    let active = true
+    queueMicrotask(() => {
+      if (active) void fetchPage(0, 'replace')
+    })
+    return () => {
+      active = false
+      requestVersion.current += 1
+    }
   }, [fetchPage])
 
-  /**
-   * Load next page and append to existing records.
-   */
+  const refetch = useCallback(() => {
+    setHasMore(true)
+    void fetchPage(0, 'replace')
+  }, [fetchPage])
+
   const loadMore = useCallback(() => {
-    const nextPage = page + 1
-    setPage(nextPage)
-    fetchPage(nextPage, 'append')
-  }, [page, fetchPage])
+    if (loadingMore || !hasMore) return
+    void fetchPage(page + 1, 'append')
+  }, [page, hasMore, loadingMore, fetchPage])
 
-  /**
-   * Upsert a single CME event into the cme_events table.
-   * Uses activity_id as the conflict key — safe to call multiple times.
-   * @param {Object} event — must match cme_events table schema
-   * @returns {Promise<{ data: any, error: any }>}
-   */
-  const saveCMEEvent = useCallback(async (event) => {
-    if (!isSupabaseConfigured()) {
-      return { data: null, error: new Error('Supabase not configured') }
-    }
-    const { data, error: sbError } = await supabase
-      .from('cme_events')
-      .upsert(event, { onConflict: 'activity_id' })
-      .select()
-    return { data, error: sbError }
-  }, [])
-
-  // Initial fetch on mount. Skipped when Supabase is not configured —
-  // error is already set by the useState initializer above.
-  useEffect(() => {
-    if (!isSupabaseConfigured()) return
-
-    let cancelled = false
-    ;(async () => {
-      setLoading(true)
-      setError(null)
-      try {
-        const { data, error: sbError } = await supabase
-          .from('cme_events')
-          .select('*')
-          .order('start_time', { ascending: false })
-          .range(0, PAGE_SIZE - 1)
-
-        if (sbError) throw sbError
-        if (!cancelled) {
-          const rows = data ?? []
-          setRecords(rows)
-          setHasMore(rows.length === PAGE_SIZE)
-        }
-      } catch (err) {
-        if (!cancelled) setError(err.message || 'Failed to fetch records from Supabase')
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    })()
-    return () => { cancelled = true }
-  }, [])
-
-  return { records, loading, loadingMore, error, hasMore, refetch, loadMore, saveCMEEvent }
+  return { records, loading, loadingMore, error, hasMore, refetch, loadMore }
 }

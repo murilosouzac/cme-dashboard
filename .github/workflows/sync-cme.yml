@@ -1,0 +1,44 @@
+name: Scheduled CME sync
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: scheduled-cme-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync recent NASA DONKI CME events
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request a rolling 30-day sync
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          CME_SYNC_SECRET: ${{ secrets.CME_SYNC_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in SUPABASE_URL SUPABASE_ANON_KEY CME_SYNC_SECRET; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "Required GitHub Actions secret is missing: ${name}" >&2
+              exit 1
+            fi
+          done
+
+          END_DATE="$(date -u +%F)"
+          START_DATE="$(date -u -d '30 days ago' +%F)"
+          curl --silent --show-error --fail-with-body \
+            --request POST \
+            --header "apikey: ${SUPABASE_ANON_KEY}" \
+            --header "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
+            --header "Content-Type: application/json" \
+            --header "x-cme-sync-secret: ${CME_SYNC_SECRET}" \
+            --data "{\"startDate\":\"${START_DATE}\",\"endDate\":\"${END_DATE}\"}" \
+            "${SUPABASE_URL%/}/functions/v1/donki-sync"

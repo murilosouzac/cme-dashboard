@@ -5,7 +5,7 @@
  *   - CME event (activityID, startTime, sourceLocation, note, link)
  *   - CMEAnalysis (speed, halfAngle, type) — optional, may not always exist
  */
-import { MapPin, Database, Check } from 'lucide-react'
+import { MapPin } from 'lucide-react'
 import Card from '../ui/Card'
 import Badge from '../ui/Badge'
 import {
@@ -35,11 +35,9 @@ function speedVariant(speed) {
  * @param {{
  *   cme: Object,       — CME endpoint record
  *   analysis?: Object, — CMEAnalysis endpoint record (may be undefined)
- *   saved?: boolean,   — true when this event has been persisted to Supabase
- *   onSave?: (cme: Object) => void — manual save fallback
  * }} props
  */
-export default function CMECard({ cme, analysis, saved = false, onSave }) {
+export default function CMECard({ cme, analysis }) {
   const speed = analysis?.speed ?? null
   const isHighSpeed = speed != null && speed >= SPEED_THRESHOLDS.moderate
 
@@ -115,7 +113,7 @@ export default function CMECard({ cme, analysis, saved = false, onSave }) {
         </p>
       )}
 
-      {/* ── Footer row: DONKI link + save status ── */}
+      {/* ── Source link ── */}
       <div className="flex items-center justify-between mt-auto gap-2">
         {cme.link ? (
           <a
@@ -132,31 +130,6 @@ export default function CMECard({ cme, analysis, saved = false, onSave }) {
           </a>
         ) : <span />}
 
-        {/* Supabase sync indicator */}
-        {saved ? (
-          <span className="
-            inline-flex items-center gap-1 text-xs px-2 py-0.5
-            rounded-full bg-emerald-500/10 border border-emerald-400/20
-            text-emerald-400 font-medium flex-shrink-0
-          ">
-            <Check size={11} aria-hidden="true" />
-            Saved
-          </span>
-        ) : onSave ? (
-          <button
-            type="button"
-            onClick={() => onSave(cme)}
-            className="
-              inline-flex items-center gap-1 text-xs px-2 py-0.5
-              rounded-full bg-slate-700/50 border border-slate-600/30
-              text-slate-400 hover:text-slate-200 hover:bg-slate-700
-              transition-all duration-150 flex-shrink-0
-            "
-          >
-            <Database size={11} aria-hidden="true" />
-            Save
-          </button>
-        ) : null}
       </div>
 
     </Card>
