@@ -4,6 +4,7 @@
  */
 import { Wind, Zap, Flame, Magnet } from 'lucide-react'
 import Card from '../ui/Card'
+import { matchAnalysis } from '../../utils/matchAnalysis'
 
 /**
  * Individual metric card inside the stats panel.
@@ -49,6 +50,11 @@ export default function CMEStats({ data }) {
     : null
   const maxSpeed = speedValues.length ? Math.max(...speedValues) : null
 
+  // Count CMEs, not analysis rows; ambiguous associations are not attributed.
+  const cmesWithAnalysis = cme.filter((event) =>
+    matchAnalysis(cmeAnalysis, event.activityID, event.startTime)
+  ).length
+
   // Flare class counts
   const xFlares = flr.filter((f) => f.classType?.startsWith('X')).length
   const mFlares = flr.filter((f) => f.classType?.startsWith('M')).length
@@ -62,7 +68,7 @@ export default function CMEStats({ data }) {
       <StatCard
         label="CME Events"
         value={cme.length}
-        sub={cmeAnalysis.length ? `${cmeAnalysis.length} with analysis` : 'No analysis data'}
+        sub={cmesWithAnalysis ? `${cmesWithAnalysis} with analysis` : 'No unique analysis'}
         icon={Wind}
         color="text-amber-400"
       />

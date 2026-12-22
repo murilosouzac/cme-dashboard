@@ -2,6 +2,9 @@
   "name": "solar-cme-monitor",
   "private": true,
   "version": "0.0.0",
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

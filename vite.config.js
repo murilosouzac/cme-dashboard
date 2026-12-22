@@ -4,8 +4,8 @@ import tailwindcss from '@tailwindcss/vite'
 
 // https://vite.dev/config/
 // base: './' uses relative asset paths — works for both:
-//   • GitHub Pages: https://murilotecoteco.github.io/nasa-cme/
-//   • Vercel:       https://your-project.vercel.app/
+//   • Vercel deployments at the site root
+//   • local Vite dev/preview servers
 export default defineConfig({
   plugins: [
     react(),

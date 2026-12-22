@@ -70,4 +70,49 @@ describe('useCMEData', () => {
     expect(hook.current.data.cme).toEqual([{ activityID: 'CME-1' }])
     expect(hook.current.data.flr).toEqual([])
   })
+
+  it('does not retain a failed source from a different date range', async () => {
+    fetchAllSpaceWeather
+      .mockResolvedValueOnce(result([{ activityID: 'CME-OLD' }]))
+      .mockResolvedValueOnce({
+        ...result([]),
+        errors: { cme: 'CME request failed (HTTP 503)' },
+      })
+
+    const { result: hook, rerender } = renderHook(
+      ({ range }) => useCMEData(range),
+      { initialProps: { range: { startDate: '2026-01-01', endDate: '2026-01-02' } } }
+    )
+    await waitFor(() => expect(hook.current.status).toBe('success'))
+
+    rerender({ range: { startDate: '2026-02-01', endDate: '2026-02-02' } })
+
+    await waitFor(() => expect(hook.current.status).toBe('partial'))
+    expect(hook.current.data.cme).toEqual([])
+  })
+
+  it('ignores an older manual refresh after the requested date range changes', async () => {
+    let resolveOld
+    let resolveNew
+    fetchAllSpaceWeather
+      .mockResolvedValueOnce(result([{ activityID: 'CME-INITIAL' }]))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveNew = resolve }))
+
+    const { result: hook, rerender } = renderHook(
+      ({ range }) => useCMEData(range),
+      { initialProps: { range: { startDate: '2026-01-01', endDate: '2026-01-02' } } }
+    )
+    await waitFor(() => expect(hook.current.status).toBe('success'))
+
+    await act(async () => { void hook.current.refetch() })
+    rerender({ range: { startDate: '2026-02-01', endDate: '2026-02-02' } })
+    await waitFor(() => expect(fetchAllSpaceWeather).toHaveBeenCalledTimes(3))
+
+    await act(async () => resolveNew(result([{ activityID: 'CME-NEW-RANGE' }])))
+    await waitFor(() => expect(hook.current.data.cme).toEqual([{ activityID: 'CME-NEW-RANGE' }]))
+
+    await act(async () => resolveOld(result([{ activityID: 'CME-OLD-REFRESH' }])))
+    expect(hook.current.data.cme).toEqual([{ activityID: 'CME-NEW-RANGE' }])
+  })
 })

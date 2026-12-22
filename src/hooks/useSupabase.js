@@ -1,5 +1,5 @@
 /** Read-only, server-paginated access to CME events in Supabase. */
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import { supabase, isSupabaseConfigured } from '../services/supabase'
 
 const UNCONFIGURED_MSG =
@@ -17,27 +17,61 @@ export function sanitizeCMEHistorySearch(value) {
 
 export function useSupabaseCME({ searchTerm = '', sortKey = 'start_time', sortDir = 'desc' } = {}) {
   const [records, setRecords] = useState([])
+  const [recordsKey, setRecordsKey] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
-  const [hasMore, setHasMore] = useState(true)
+  const [hasMore, setHasMore] = useState(false)
   const [page, setPage] = useState(0)
   const [error, setError] = useState(() => isSupabaseConfigured() ? null : UNCONFIGURED_MSG)
   const requestVersion = useRef(0)
+  const appendInFlight = useRef(false)
 
   const safeSearchTerm = sanitizeCMEHistorySearch(searchTerm)
   const safeSortKey = SORT_COLUMNS.has(sortKey) ? sortKey : 'start_time'
   const ascending = sortDir === 'asc'
+  const queryKey = JSON.stringify([safeSearchTerm, safeSortKey, ascending])
+  const latestQueryKey = useRef(queryKey)
+  const requestState = useRef(null)
 
-  const fetchPage = useCallback(async (pageIndex, mode) => {
+  useLayoutEffect(() => {
+    latestQueryKey.current = queryKey
+    requestState.current = { recordsKey, loading, loadingMore, hasMore }
+  }, [queryKey, recordsKey, loading, loadingMore, hasMore])
+
+  const fetchPage = useCallback(async (pageIndex, mode, requestedKey = queryKey) => {
+    if (requestedKey !== latestQueryKey.current) return
+    const requestId = ++requestVersion.current
+    const isFirstPage = mode === 'replace'
+
     if (!isSupabaseConfigured()) {
+      setRecordsKey(requestedKey)
+      setRecords([])
+      setHasMore(false)
       setError(UNCONFIGURED_MSG)
+      setLoading(false)
+      setLoadingMore(false)
       return
     }
 
-    const requestId = ++requestVersion.current
-    const isFirstPage = mode === 'replace'
-    if (isFirstPage) setLoading(true)
-    else setLoadingMore(true)
+    if (isFirstPage) {
+      appendInFlight.current = false
+      if (requestState.current?.recordsKey !== requestedKey) {
+        setRecordsKey(requestedKey)
+        setRecords([])
+        setPage(0)
+        setHasMore(false)
+      }
+      setLoading(true)
+      setLoadingMore(false)
+    } else {
+      const current = requestState.current
+      if (
+        current?.recordsKey !== requestedKey || current.loading || current.loadingMore ||
+        !current.hasMore || appendInFlight.current
+      ) return
+      appendInFlight.current = true
+      setLoadingMore(true)
+    }
     setError(null)
 
     try {
@@ -60,10 +94,11 @@ export function useSupabaseCME({ searchTerm = '', sortKey = 'start_time', sortDi
         .range(from, to)
 
       const { data, error: supabaseError } = await query
-      if (requestId !== requestVersion.current) return
+      if (requestId !== requestVersion.current || requestedKey !== latestQueryKey.current) return
       if (supabaseError) throw supabaseError
 
       const rows = data ?? []
+      setRecordsKey(requestedKey)
       setHasMore(rows.length === PAGE_SIZE)
       if (isFirstPage) {
         setRecords(rows)
@@ -76,37 +111,53 @@ export function useSupabaseCME({ searchTerm = '', sortKey = 'start_time', sortDi
         setPage(pageIndex)
       }
     } catch (requestError) {
-      if (requestId === requestVersion.current) {
+      if (requestId === requestVersion.current && requestedKey === latestQueryKey.current) {
         setError(requestError?.message || 'Failed to fetch records from Supabase')
       }
     } finally {
-      if (requestId === requestVersion.current) {
+      if (!isFirstPage && requestId === requestVersion.current) appendInFlight.current = false
+      if (requestId === requestVersion.current && requestedKey === latestQueryKey.current) {
         setLoading(false)
         setLoadingMore(false)
       }
     }
-  }, [safeSearchTerm, safeSortKey, ascending])
+  }, [safeSearchTerm, safeSortKey, ascending, queryKey])
 
   useEffect(() => {
     let active = true
     queueMicrotask(() => {
-      if (active) void fetchPage(0, 'replace')
+      if (active) void fetchPage(0, 'replace', queryKey)
     })
     return () => {
       active = false
       requestVersion.current += 1
+      appendInFlight.current = false
     }
-  }, [fetchPage])
+  }, [fetchPage, queryKey])
 
   const refetch = useCallback(() => {
-    setHasMore(true)
-    void fetchPage(0, 'replace')
-  }, [fetchPage])
+    void fetchPage(0, 'replace', queryKey)
+  }, [fetchPage, queryKey])
+
+  const currentQuery = recordsKey === queryKey
+  const currentRecords = currentQuery ? records : []
+  const currentLoading = !currentQuery || loading
+  const currentLoadingMore = currentQuery && loadingMore
+  const currentHasMore = currentQuery && hasMore
+  const currentError = currentQuery ? error : null
 
   const loadMore = useCallback(() => {
-    if (loadingMore || !hasMore) return
-    void fetchPage(page + 1, 'append')
-  }, [page, hasMore, loadingMore, fetchPage])
+    if (!currentQuery || currentLoading || currentLoadingMore || !currentHasMore) return
+    void fetchPage(page + 1, 'append', queryKey)
+  }, [currentQuery, currentLoading, currentLoadingMore, currentHasMore, fetchPage, page, queryKey])
 
-  return { records, loading, loadingMore, error, hasMore, refetch, loadMore }
+  return {
+    records: currentRecords,
+    loading: currentLoading,
+    loadingMore: currentLoadingMore,
+    error: currentError,
+    hasMore: currentHasMore,
+    refetch,
+    loadMore,
+  }
 }

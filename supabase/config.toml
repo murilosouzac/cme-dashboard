@@ -1,0 +1,7 @@
+project_id = "solar-cme-monitor"
+
+[functions.donki-proxy]
+verify_jwt = true
+
+[functions.donki-sync]
+verify_jwt = true

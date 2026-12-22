@@ -34,4 +34,20 @@ describe('filterDashboardData', () => {
     const result = filterDashboardData(cmes, analyses, (rows) => rows, true)
     expect(result.cme.map(({ activityID }) => activityID)).toEqual(['CME-1', 'CME-2'])
   })
+
+  it('does not let a filter hide duplicate candidates and create a false unique match', () => {
+    const duplicated = [
+      { associatedCMEID: 'CME-1', speed: 900, type: 'C' },
+      { associatedCMEID: 'CME-1', speed: 300, type: 'C' },
+    ]
+    const result = filterDashboardData(
+      [cmes[0]],
+      duplicated,
+      (rows) => filterCMEAnalysis(rows, { minSpeed: 800 }),
+      true
+    )
+
+    expect(result.cme).toEqual([])
+    expect(result.cmeAnalysis).toEqual([duplicated[0]])
+  })
 })

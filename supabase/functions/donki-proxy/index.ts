@@ -7,7 +7,7 @@ const CACHE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
 const REQUEST_TIMEOUT_MS = 10_000
 const MAX_RETRIES = 1
 const MAX_RETRY_DELAY_MS = 5_000
-const MAX_RANGE_DAYS = 365
+const MAX_RANGE_DATES = 365
 const DATASETS = ['cme', 'cmeAnalysis', 'gst', 'flr'] as const
 const DAY_MS = 86_400_000
 
@@ -138,13 +138,16 @@ async function cleanupOldCache(supabase: CacheCleanupClient, now: number) {
   if (now - lastCacheCleanupAt < 30 * 60 * 1000) return
   lastCacheCleanupAt = now
   const cutoff = new Date(now - CACHE_RETENTION_MS).toISOString()
-  const { error: cleanupError } = await supabase
-    .from('donki_cache')
-    .delete()
-    .lt('fetched_at', cutoff)
-  if (cleanupError) {
+  try {
+    const { error: cleanupError } = await supabase
+      .from('donki_cache')
+      .delete()
+      .lt('fetched_at', cutoff)
+    if (cleanupError) throw cleanupError
+  } catch (cleanupFailure) {
     lastCacheCleanupAt = 0
-    console.warn('[donki-proxy] Cache cleanup failed:', cleanupError.message)
+    const message = cleanupFailure instanceof Error ? cleanupFailure.message : 'unknown error'
+    console.warn('[donki-proxy] Cache cleanup failed:', message)
   }
 }
 
@@ -169,7 +172,9 @@ Deno.serve(async (request: Request) => {
   }
   if (startDate > endDate) return error(request, 'startDate must be before or equal to endDate', 400)
   const daySpan = (Date.parse(`${endDate}T00:00:00.000Z`) - Date.parse(`${startDate}T00:00:00.000Z`)) / DAY_MS
-  if (daySpan > MAX_RANGE_DAYS) return error(request, `Date range must not exceed ${MAX_RANGE_DAYS} days`, 400)
+  if (daySpan + 1 > MAX_RANGE_DATES) {
+    return error(request, `Date range must not exceed ${MAX_RANGE_DATES} UTC dates`, 400)
+  }
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -179,14 +184,24 @@ Deno.serve(async (request: Request) => {
   }
   const supabase = createClient(supabaseUrl, serviceRoleKey)
   const cacheKey = `${startDate}__${endDate}`
-  const { data: cached, error: cacheReadError } = await supabase
-    .from('donki_cache')
-    .select('payload, fetched_at')
-    .eq('cache_key', cacheKey)
-    .maybeSingle()
-  if (cacheReadError) console.warn('[donki-proxy] Cache read failed:', cacheReadError.message)
+  let cached: { payload: unknown; fetched_at: string } | null = null
+  try {
+    const { data, error: cacheReadError } = await supabase
+      .from('donki_cache')
+      .select('payload, fetched_at')
+      .eq('cache_key', cacheKey)
+      .maybeSingle()
+    cached = data
+    if (cacheReadError) console.warn('[donki-proxy] Cache read failed:', cacheReadError.message)
+  } catch (cacheReadFailure) {
+    const message = cacheReadFailure instanceof Error ? cacheReadFailure.message : 'unknown error'
+    console.warn('[donki-proxy] Cache read failed:', message)
+  }
 
-  const validCached = cached && isDatasetPayload(cached.payload) ? cached : null
+  let validCached: { payload: DonkiPayload; fetched_at: string } | null = null
+  if (cached && isDatasetPayload(cached.payload)) {
+    validCached = { payload: cached.payload, fetched_at: cached.fetched_at }
+  }
   if (validCached) {
     const age = Date.now() - new Date(validCached.fetched_at).getTime()
     if (Number.isFinite(age) && age >= 0 && age < CACHE_TTL_MS) {
@@ -234,10 +249,15 @@ Deno.serve(async (request: Request) => {
   }
 
   if (successfulSources === DATASETS.length) {
-    const { error: cacheWriteError } = await supabase
-      .from('donki_cache')
-      .upsert({ cache_key: cacheKey, payload, fetched_at: new Date().toISOString() })
-    if (cacheWriteError) console.warn('[donki-proxy] Cache write failed:', cacheWriteError.message)
+    try {
+      const { error: cacheWriteError } = await supabase
+        .from('donki_cache')
+        .upsert({ cache_key: cacheKey, payload, fetched_at: new Date().toISOString() })
+      if (cacheWriteError) console.warn('[donki-proxy] Cache write failed:', cacheWriteError.message)
+    } catch (cacheWriteFailure) {
+      const message = cacheWriteFailure instanceof Error ? cacheWriteFailure.message : 'unknown error'
+      console.warn('[donki-proxy] Cache write failed:', message)
+    }
   }
   await cleanupOldCache(supabase, Date.now())
   console.info(JSON.stringify({

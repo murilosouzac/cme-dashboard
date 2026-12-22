@@ -46,7 +46,7 @@ if (!supabaseUrl || !supabaseAnonKey) {
   console.warn(
     '[Supabase] Missing environment variables.\n' +
     'Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to your .env.local file.\n' +
-    'History page and data persistence will be disabled until configured.'
+    'The History page will be unavailable until configured.'
   )
 }
 

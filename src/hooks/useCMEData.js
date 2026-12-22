@@ -1,5 +1,5 @@
-/** Fetch NASA DONKI datasets while retaining prior or explicitly stale cache data. */
-import { useState, useEffect, useCallback } from 'react'
+/** Fetch NASA DONKI datasets while retaining only same-range or explicitly stale data. */
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { fetchAllSpaceWeather, getDefaultDateRange } from '../services/api'
 
 const EMPTY_DATA = { cme: [], cmeAnalysis: [], gst: [], flr: [] }
@@ -41,67 +41,85 @@ function mergeDatasets(previous, result) {
 }
 
 export function useCMEData(dateRange) {
-  const [data, setData] = useState(EMPTY_DATA)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
-  const [partialErrors, setPartialErrors] = useState({})
-  const [lastFetched, setLastFetched] = useState(null)
-  const [usingStaleCache, setUsingStaleCache] = useState(false)
-
-  const startDate = dateRange?.startDate
-  const endDate = dateRange?.endDate
+  const [fallbackRange] = useState(getDefaultDateRange)
+  const startDate = dateRange?.startDate && dateRange?.endDate ? dateRange.startDate : fallbackRange.startDate
+  const endDate = dateRange?.startDate && dateRange?.endDate ? dateRange.endDate : fallbackRange.endDate
+  const rangeKey = JSON.stringify([startDate, endDate])
+  const requestVersion = useRef(0)
+  const [state, setState] = useState({
+    rangeKey: null,
+    data: EMPTY_DATA,
+    loading: true,
+    error: null,
+    partialErrors: {},
+    lastFetched: null,
+    usingStaleCache: false,
+  })
 
   const refetch = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    setPartialErrors({})
+    const requestId = ++requestVersion.current
+    const range = { startDate, endDate }
+
+    setState((previous) => {
+      if (requestId !== requestVersion.current) return previous
+      const sameRange = previous.rangeKey === rangeKey
+      return {
+        rangeKey,
+        data: sameRange ? previous.data : EMPTY_DATA,
+        loading: true,
+        error: null,
+        partialErrors: {},
+        lastFetched: sameRange ? previous.lastFetched : null,
+        usingStaleCache: sameRange ? previous.usingStaleCache : false,
+      }
+    })
+
     try {
-      const range = startDate && endDate
-        ? { startDate, endDate }
-        : getDefaultDateRange()
       const result = await fetchAllSpaceWeather(range)
-      setData((previous) => mergeDatasets(previous, result))
-      setUsingStaleCache(result.stale === true)
-      setPartialErrors(result.stale ? {} : result.errors ?? {})
-      setError(result.stale ? describeErrors(result.errors) ?? 'Showing the last cached NASA DONKI data.' : null)
-      setLastFetched(getFetchedAt(result))
+      setState((previous) => {
+        if (requestId !== requestVersion.current) return previous
+        const previousData = previous.rangeKey === rangeKey ? previous.data : EMPTY_DATA
+        return {
+          rangeKey,
+          data: mergeDatasets(previousData, result),
+          loading: false,
+          error: result.stale
+            ? describeErrors(result.errors) ?? 'Showing the last cached NASA DONKI data.'
+            : null,
+          partialErrors: result.stale ? {} : result.errors ?? {},
+          lastFetched: getFetchedAt(result),
+          usingStaleCache: result.stale === true,
+        }
+      })
     } catch (err) {
-      setError(describeErrors(err.errors) ?? err.message ?? 'Failed to fetch NASA DONKI data')
-    } finally {
-      setLoading(false)
+      setState((previous) => {
+        if (requestId !== requestVersion.current) return previous
+        return {
+          ...previous,
+          rangeKey,
+          loading: false,
+          error: describeErrors(err?.errors) ?? err?.message ?? 'Failed to fetch NASA DONKI data',
+        }
+      })
     }
-  }, [startDate, endDate])
+  }, [startDate, endDate, rangeKey])
 
   useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      setLoading(true)
-      setError(null)
-      setPartialErrors({})
-      try {
-        const range = startDate && endDate
-          ? { startDate, endDate }
-          : getDefaultDateRange()
-        const result = await fetchAllSpaceWeather(range)
-        if (!cancelled) {
-          setData((previous) => mergeDatasets(previous, result))
-          setUsingStaleCache(result.stale === true)
-          setPartialErrors(result.stale ? {} : result.errors ?? {})
-          setError(result.stale ? describeErrors(result.errors) ?? 'Showing the last cached NASA DONKI data.' : null)
-          setLastFetched(getFetchedAt(result))
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(describeErrors(err.errors) ?? err.message ?? 'Failed to fetch NASA DONKI data')
-        }
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    })()
-    return () => { cancelled = true }
-  }, [startDate, endDate])
+    void refetch()
+    return () => {
+      requestVersion.current += 1
+    }
+  }, [refetch])
 
-  const stale = usingStaleCache || Boolean(error && (hasData(data) || lastFetched))
+  const isCurrentRange = state.rangeKey === rangeKey
+  const data = isCurrentRange ? state.data : EMPTY_DATA
+  const loading = !isCurrentRange || state.loading
+  const error = isCurrentRange ? state.error : null
+  const partialErrors = isCurrentRange ? state.partialErrors : {}
+  const lastFetched = isCurrentRange ? state.lastFetched : null
+  const stale = isCurrentRange && (
+    state.usingStaleCache || Boolean(error && (hasData(data) || lastFetched))
+  )
   const status = loading
     ? 'loading'
     : error

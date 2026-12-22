@@ -14,6 +14,7 @@ concurrency:
 jobs:
   sync:
     name: Sync recent NASA DONKI CME events
+    if: github.event_name == 'workflow_dispatch' || vars.CME_SYNC_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

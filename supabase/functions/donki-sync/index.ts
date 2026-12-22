@@ -4,26 +4,20 @@
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { normalizeCMEEvents } from '../../../src/utils/normalizeCMEEvents.js'
+import { isValidISODate, isValidSyncDateRange } from '../../../src/utils/validateSyncDateRange.js'
 
 const NASA_BASE = 'https://api.nasa.gov/DONKI'
 const REQUEST_TIMEOUT_MS = 10_000
 const MAX_RETRIES = 1
 const MAX_RETRY_DELAY_MS = 5_000
-const MAX_SYNC_RANGE_DAYS = 31
+const MAX_SYNC_DATE_COUNT = 31
 const UPSERT_BATCH_SIZE = 100
-const DAY_MS = 86_400_000
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
   })
-}
-
-function validDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
-  const parsed = new Date(`${value}T00:00:00.000Z`)
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
 }
 
 function secretsEqual(left: string, right: string): boolean {
@@ -119,12 +113,15 @@ Deno.serve(async (request: Request) => {
 
   const startDate = (body as Record<string, unknown>)?.startDate
   const endDate = (body as Record<string, unknown>)?.endDate
-  if (!validDate(startDate) || !validDate(endDate) || startDate > endDate) {
-    return json({ error: 'startDate and endDate must be valid ordered YYYY-MM-DD dates', requestId }, 400)
-  }
-  const daySpan = (Date.parse(`${endDate}T00:00:00.000Z`) - Date.parse(`${startDate}T00:00:00.000Z`)) / DAY_MS
-  if (daySpan > MAX_SYNC_RANGE_DAYS) {
-    return json({ error: `Sync range must not exceed ${MAX_SYNC_RANGE_DAYS} days`, requestId }, 400)
+  if (
+    !isValidISODate(startDate) ||
+    !isValidISODate(endDate) ||
+    !isValidSyncDateRange(startDate, endDate, MAX_SYNC_DATE_COUNT)
+  ) {
+    return json({
+      error: `startDate and endDate must be valid ordered dates covering at most ${MAX_SYNC_DATE_COUNT} UTC dates`,
+      requestId,
+    }, 400)
   }
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')

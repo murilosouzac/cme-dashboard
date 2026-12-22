@@ -279,7 +279,7 @@ export default function History() {
                   id="btn-history-load-more"
                   type="button"
                   onClick={loadMore}
-                  disabled={loadingMore}
+                  disabled={loading || loadingMore}
                   className="
                     flex items-center gap-2 text-xs px-3 py-1.5 rounded-lg font-medium
                     bg-slate-800 border border-slate-700 text-slate-300
