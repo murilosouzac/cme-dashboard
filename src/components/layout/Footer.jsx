@@ -53,7 +53,7 @@ export default function Footer() {
               </li>
               <li>
                 <a
-                  href="https://github.com/murilotecoteco/cme-dashboard"
+                  href="https://github.com/murilosouzac/cme-dashboard"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="hover:text-amber-400 transition-colors"
