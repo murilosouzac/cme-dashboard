@@ -1,54 +1,54 @@
 # Solar CME Monitor
 
-Projeto prático para estudar consumo de dados científicos, visualização e persistência de eventos de ejeção de massa coronal (CME) da API NASA DONKI.
+Practical project exploring scientific data consumption, visualization, and persistence of Coronal Mass Ejection (CME) events using NASA's DONKI API.
 
-[Live Demo](https://solar-cme-monitor.vercel.app/) · [Código-fonte](https://github.com/murilotecoteco/cme-dashboard)
+[Live Demo](https://solar-cme-monitor.vercel.app/) · [Source Code](https://github.com/murilosouzac/cme-dashboard)
 
-## Escopo e arquitetura
+## Scope and Architecture
 
-- O dashboard consulta CME, CMEAnalysis, tempestades GST e explosões FLR da NASA DONKI.
-- Apenas o histórico CME é persistido em `public.cme_events`. GST e FLR são exibidos no dashboard e não fazem parte do histórico persistido.
-- O frontend lê o histórico com a chave pública do Supabase. A ingestão usa `donki-sync` e a chave `service_role` exclusivamente no backend; o navegador não grava no banco.
-- `donki-proxy` consulta DONKI, mantém cache server-side por intervalo, tenta novamente falhas transitórias e serve cache stale quando todas as fontes falham. Considere `donki_cache` privada somente depois da migration de ACL/RLS ser aplicada e verificada.
-- `.github/workflows/sync-cme.yml` oferece execução manual e cron diário às 03:17 UTC. O cron fica ignorado até definir a variável de repositório `CME_SYNC_ENABLED=true`; execução manual continua disponível para validação.
-- `supabase/config.toml` configura `verify_jwt = true` para ambas as Edge Functions. O workflow de ingestão usa uma chave pública JWT legada compatível no bearer e um segredo adicional `CME_SYNC_SECRET`; nunca usa `service_role`.
+- The dashboard queries CME, CMEAnalysis, GST storms, and FLR flares from NASA DONKI.
+- Only CME history is persisted in `public.cme_events`. GST and FLR are displayed on the dashboard but are not part of the persisted history.
+- The frontend reads historical data using the public Supabase key. Data ingestion uses `donki-sync` and the `service_role` key exclusively on the backend; the browser never writes to the database.
+- `donki-proxy` queries DONKI, maintains a server-side cache per date range, retries transient failures, and serves stale cached data when all sources fail. Treat `donki_cache` as private only after the ACL/RLS migration has been applied and verified.
+- `.github/workflows/sync-cme.yml` supports manual execution and a daily cron schedule at 03:17 UTC. The cron remains disabled until the repository variable `CME_SYNC_ENABLED=true` is configured; manual execution remains available for validation.
+- `supabase/config.toml` sets `verify_jwt = true` for both Edge Functions. The ingestion workflow uses a compatible legacy public JWT key as the bearer token and an additional `CME_SYNC_SECRET`; it never uses `service_role`.
 
-## Onde cada linguagem é usada
+## Where Each Language Is Used
 
-- **JavaScript + JSX:** frontend React, componentes, estado e integração com APIs.
-- **TypeScript:** Edge Functions Deno em `supabase/functions/`.
-- **SQL:** schema, índices e políticas do Supabase/PostgreSQL, versionados em `supabase/migrations/`.
+- **JavaScript + JSX:** React frontend, components, state management, and API integration.
+- **TypeScript:** Deno Edge Functions in `supabase/functions/`.
+- **SQL:** Supabase/PostgreSQL schema, indexes, and policies, versioned in `supabase/migrations/`.
 
-## Stack
+## Tech Stack
 
-| Camada | Tecnologia |
+| Layer | Technology |
 | --- | --- |
-| Frontend | React, Vite, JavaScript e JSX |
-| Visualização | Recharts |
-| Backend/Banco | Supabase e PostgreSQL |
-| Funções server-side | Supabase Edge Functions, Deno e TypeScript |
-| Testes | Vitest, Testing Library e jsdom |
-| Deploy | Vercel e GitHub Actions |
+| Frontend | React, Vite, JavaScript, and JSX |
+| Visualization | Recharts |
+| Backend/Database | Supabase and PostgreSQL |
+| Server-side Functions | Supabase Edge Functions, Deno, and TypeScript |
+| Testing | Vitest, Testing Library, and jsdom |
+| Deployment | Vercel and GitHub Actions |
 
-## Desenvolvimento local
+## Local Development
 
-Requer Node.js `>=22.18.0` (o CI usa a linha 22), conforme as engines das ferramentas travadas no lockfile.
+Requires Node.js `>=22.18.0` (CI uses the 22.x release line), according to the engines specified by the tools pinned in the lockfile.
 
 ```bash
-git clone https://github.com/murilotecoteco/cme-dashboard.git
+git clone https://github.com/murilosouzac/cme-dashboard.git
 cd cme-dashboard
 npm ci
 cp .env.example .env.local
 npm run dev
 ```
 
-Preencha `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` em `.env.local`. Esses valores são públicos no frontend; a chave anon não substitui RLS nem grants do banco. Como as chamadas do navegador às Edge Functions usam `verify_jwt = true`, use uma chave pública JWT legada compatível para esse fluxo; não presuma que uma chave `sb_publishable_...` seja um JWT bearer. Nunca coloque `service_role`, `NASA_API_KEY` ou `CME_SYNC_SECRET` em variáveis `VITE_*`.
+Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env.local`. These values are public in the frontend; the anon key does not replace RLS or database grants. Since browser requests to Edge Functions use `verify_jwt = true`, use a compatible legacy public JWT key for this flow; do not assume that an `sb_publishable_...` key is a JWT bearer token. Never put `service_role`, `NASA_API_KEY`, or `CME_SYNC_SECRET` in `VITE_*` variables.
 
-`NASA_API_KEY` é lida server-side por `donki-proxy` e `donki-sync`. Sem ela, ambas usam `DEMO_KEY`, sujeita aos limites divulgados pela NASA (30 requisições por hora e 50 por dia por IP). Para uso contínuo, configure uma chave NASA no ambiente de secrets das Edge Functions.
+`NASA_API_KEY` is read server-side by `donki-proxy` and `donki-sync`. Without it, both functions use `DEMO_KEY`, which is subject to NASA's published limits (30 requests per hour and 50 per day per IP). For continuous use, configure a NASA API key in the Edge Functions' server-side secrets.
 
-O CI usa `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` como secrets de build. Se não estiverem configurados, lint/testes/build ainda podem passar, mas o bundle de CI não valida a conexão do histórico ou do proxy. Isso é distinto dos secrets sem prefixo `VITE_` usados pelo workflow agendado.
+CI uses `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as build secrets. If they are not configured, lint, tests, and builds may still pass, but the CI bundle will not validate the history or proxy connection. These are separate from the secrets without the `VITE_` prefix used by the scheduled workflow.
 
-Comandos de validação:
+Validation commands:
 
 ```bash
 npm test
@@ -59,11 +59,11 @@ deno check --no-lock supabase/functions/donki-proxy/index.ts
 deno check --no-lock supabase/functions/donki-sync/index.ts
 ```
 
-## Checklist seguro de implantação
+## Safe Deployment Checklist
 
-**Não execute este checklist sem aprovação do mantenedor.** A migration altera policies e privilégios remotos; `supabase db push` pode aplicar todas as migrations pendentes. Revise sempre o alvo e o dry-run. A migration não apaga CME, mas reduz grants antigos de `service_role` nas duas tabelas; confirme antes que nenhuma integração externa dependa desses privilégios mais amplos.
+**Do not run this checklist without the maintainer's approval.** The migration changes remote policies and privileges; `supabase db push` may apply all pending migrations. Always review the target project and dry-run output. The migration does not delete CME records, but it reduces existing `service_role` grants on both tables; verify beforehand that no external integration depends on those broader privileges.
 
-### Preflight comum, somente leitura
+### Common Preflight — Read Only
 
 ```bash
 supabase login
@@ -72,9 +72,9 @@ supabase migration list --remote="$PROJECT_REF"
 supabase db push --dry-run --remote="$PROJECT_REF"
 ```
 
-O dry-run deve listar somente as migrations esperadas. Pare se houver migration desconhecida, divergência de histórico ou projeto-alvo incorreto. Consulte a [documentação Supabase de migrations](https://supabase.com/docs/guides/deployment/database-migrations).
+The dry-run should list only the expected migrations. Stop if there is an unknown migration, migration history mismatch, or incorrect target project. Refer to the [Supabase migrations documentation](https://supabase.com/docs/guides/deployment/database-migrations).
 
-Antes de uma migration em um banco existente, confira colunas/tipos/nullability/defaults, `cme_events.id uuid PRIMARY KEY`, `activity_id text NOT NULL` com índice único válido e não parcial, `donki_cache.cache_key text NOT NULL` com índice único válido e a existência de `public.donki_cache`:
+Before running a migration on an existing database, check columns, data types, nullability, defaults, `cme_events.id uuid PRIMARY KEY`, `activity_id text NOT NULL` with a valid non-partial unique index, `donki_cache.cache_key text NOT NULL` with a valid unique index, and the existence of `public.donki_cache`:
 
 ```sql
 SELECT table_name, column_name, data_type, is_nullable, column_default
@@ -90,22 +90,34 @@ WHERE schemaname = 'public'
 ORDER BY tablename, indexname;
 ```
 
-A migration aborta antes de alterar ACLs se as colunas esperadas, defaults, tabelas ou índices únicos de `activity_id`/`cache_key` estiverem ausentes/incompatíveis. Também para diante de policies não auditadas ou privilégios efetivos inesperados em roles que o gateway PostgREST (`authenticator`) pode assumir, incluindo roles customizadas de JWT; papéis internos globais não expostos pelo gateway não bloqueiam a migration. Investigue grants e memberships antes de qualquer retry. Não deduplique dados automaticamente.
+The migration aborts before modifying ACLs if the expected columns, defaults, tables, or unique indexes on `activity_id`/`cache_key` are missing or incompatible. It also stops when encountering unaudited policies or unexpected effective privileges in roles that the PostgREST gateway (`authenticator`) can assume, including custom JWT roles. Internal global roles not exposed through the gateway do not block the migration.
 
-### A. Upgrade do projeto existente
+Investigate grants and memberships before attempting another run. Do not automatically deduplicate data.
 
-1. **Prepare secrets e funções sem ativar cron.** Configure `CME_SYNC_SECRET` no Supabase e no GitHub Actions; configure `NASA_API_KEY` (recomendado) como secret server-side das Edge Functions (é lida por proxy e sync). `DASHBOARD_ORIGIN` é opcional para permitir origens CORS adicionais. `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` permanecem apenas no ambiente Supabase.
+### A. Upgrading an Existing Project
 
-   Depois de verificar o projeto vinculado, implante:
+1. **Prepare secrets and deploy functions without enabling the cron.**
+
+   Configure `CME_SYNC_SECRET` in Supabase and GitHub Actions. Configure `NASA_API_KEY` (recommended) as a server-side Edge Functions secret; both the proxy and sync functions read it. `DASHBOARD_ORIGIN` is optional and allows additional CORS origins.
+
+   `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` must remain exclusively in the Supabase environment.
+
+   After verifying the linked project, deploy:
 
    ```bash
    supabase functions deploy donki-proxy --project-ref "$PROJECT_REF"
    supabase functions deploy donki-sync --project-ref "$PROJECT_REF"
    ```
 
-   Não use `--no-verify-jwt`. O sync exige um JWT aceito pelo gateway e o header `x-cme-sync-secret`.
+   Do not use `--no-verify-jwt`. The sync function requires a JWT accepted by the gateway and the `x-cme-sync-secret` header.
 
-2. **Configure e execute o teste manual.** Nos GitHub Actions secrets use `SUPABASE_URL`, `SUPABASE_ANON_KEY` (JWT público legado compatível com `verify_jwt`) e `CME_SYNC_SECRET`, com o mesmo segredo configurado no Supabase. Nunca configure `SUPABASE_SERVICE_ROLE_KEY` nos Actions. O build do frontend usa separadamente `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`.
+2. **Configure and run the manual test.**
+
+   In GitHub Actions secrets, configure `SUPABASE_URL`, `SUPABASE_ANON_KEY` (a compatible legacy public JWT for `verify_jwt`), and `CME_SYNC_SECRET`, using the same secret configured in Supabase.
+
+   Never configure `SUPABASE_SERVICE_ROLE_KEY` in GitHub Actions.
+
+   The frontend build uses `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` separately.
 
    ```bash
    gh workflow run sync-cme.yml --ref main
@@ -113,34 +125,54 @@ A migration aborta antes de alterar ACLs se as colunas esperadas, defaults, tabe
    gh run watch <RUN_ID> --exit-status
    ```
 
-   Confirme resposta de sucesso, linhas CME inseridas/atualizadas e ausência de batches falhos. A janela é de 30 dias atrás até hoje (31 datas UTC inclusivas); batches têm até 100 eventos, usam `activity_id` para upsert idempotente e não apagam registros fora da janela. O cron permanece ignorado enquanto `CME_SYNC_ENABLED` não for `true`.
+   Confirm a successful response, CME records inserted or updated, and no failed batches.
 
-3. **Aplique a migration somente depois de aprovação específica.** Confirme novamente o estado das migrations e revise o dry-run. A migration `20261222211254_cme_events_and_rls.sql` preserva linhas, habilita RLS nas duas tabelas, remove as policies anônimas auditadas, mantém `SELECT` público no histórico e revoga grants de tabela/coluna para `PUBLIC`, `anon`, `authenticated` e `service_role` antes de conceder novamente apenas as operações usadas. O preflight falha diante de policies desconhecidas ou privilégios efetivos inesperados em roles assumíveis pelo `authenticator`; memberships herdadas nessas roles também são verificadas.
+   The synchronization window covers the last 30 days through today (31 inclusive UTC dates). Batches contain up to 100 events, use `activity_id` for idempotent upserts, and do not delete records outside the window.
+
+   The cron remains disabled while `CME_SYNC_ENABLED` is not set to `true`.
+
+3. **Apply the migration only after specific approval.**
+
+   Confirm the migration state again and review the dry-run output.
+
+   The migration `20261222211254_cme_events_and_rls.sql` preserves existing rows, enables RLS on both tables, removes the audited anonymous policies, maintains public `SELECT` access to the historical data, and revokes table/column grants from `PUBLIC`, `anon`, `authenticated`, and `service_role` before granting back only the operations actually used.
+
+   The preflight fails when it detects unknown policies or unexpected effective privileges in roles assumable by `authenticator`; inherited memberships in those roles are also checked.
 
    ```bash
    supabase migration list --remote="$PROJECT_REF"
    supabase db push --dry-run --remote="$PROJECT_REF"
-   # Pare se o dry-run listar algo além das migrations aprovadas.
+   # Stop if the dry-run includes anything beyond the approved migrations.
    supabase db push --remote="$PROJECT_REF"
    ```
 
-   O último comando pede confirmação interativa. Não teste escrita tentando inserir/atualizar/apagar/truncar; confira privilégios efetivos por SQL.
+   The last command requires interactive confirmation.
 
-4. **Faça as verificações pós-migration** indicadas abaixo. Só então habilite o cron:
+   Do not test write permissions by attempting to insert, update, delete, or truncate records. Verify effective privileges using SQL instead.
+
+4. **Perform the post-migration checks** described below. Only then enable the cron:
 
    ```bash
    gh variable set CME_SYNC_ENABLED --body true
    ```
 
-   O gatilho `workflow_dispatch` funciona mesmo sem essa variável. Acompanhe o primeiro run agendado em Actions.
+   The `workflow_dispatch` trigger works even without this variable. Monitor the first scheduled run in GitHub Actions.
 
-### B. Bootstrap de um projeto novo
+### B. Bootstrapping a New Project
 
-Em um projeto novo ainda sem `donki_cache`/histórico, não é possível testar o sync antes de criar as tabelas. Após revisar alvo e dry-run, aplique as migrations em ordem (a primeira cria o cache e a segunda cria CME e instala ACL/RLS), configure secrets, implante as funções, rode o workflow manual e faça as mesmas verificações pós-migration. O `supabase db push --remote="$PROJECT_REF"` aplica migrations pendentes por timestamp; pare se o dry-run incluir qualquer mudança não aprovada. Habilite `CME_SYNC_ENABLED=true` somente depois do smoke test.
+In a new project without `donki_cache` or historical data tables, it is not possible to test synchronization before creating the tables.
 
-### Verificações pós-migration sem escrita
+After reviewing the target project and dry-run output, apply the migrations in order (the first creates the cache and the second creates CME tables and installs ACL/RLS).
 
-No SQL Editor do Supabase, ou com um cliente somente leitura autorizado, confira RLS e policies:
+Configure the secrets, deploy the functions, run the workflow manually, and perform the same post-migration checks.
+
+`supabase db push --remote="$PROJECT_REF"` applies pending migrations by timestamp. Stop if the dry-run includes any unapproved changes.
+
+Enable `CME_SYNC_ENABLED=true` only after the smoke test.
+
+### Post-Migration Checks — Read Only
+
+In the Supabase SQL Editor, or using an authorized read-only client, verify RLS and policies:
 
 ```sql
 SELECT c.relname, c.relrowsecurity
@@ -157,9 +189,13 @@ WHERE schemaname = 'public'
 ORDER BY tablename, policyname;
 ```
 
-Esperado: RLS habilitado nas duas tabelas; somente a policy `cme_events_public_read` (`SELECT` para `anon` e `authenticated`) em `cme_events`; nenhuma policy em `donki_cache`.
+Expected result:
 
-Confira privilégios **efetivos**, inclusive `TRUNCATE` e direitos que possam vir de memberships de papéis:
+- RLS enabled on both tables.
+- Only the `cme_events_public_read` policy (`SELECT` for `anon` and `authenticated`) on `cme_events`.
+- No policies on `donki_cache`.
+
+Check **effective privileges**, including `TRUNCATE` and permissions inherited through role memberships:
 
 ```sql
 WITH roles(role_name) AS (
@@ -177,17 +213,22 @@ FROM roles CROSS JOIN tables
 ORDER BY role_name, table_name;
 ```
 
-Esperado: `anon`/`authenticated` têm apenas `SELECT` em `cme_events` e nenhum privilégio em `donki_cache`; `service_role` tem `SELECT/INSERT/UPDATE` em CME e `SELECT/INSERT/UPDATE/DELETE` no cache, sem `TRUNCATE`. Verifique que o frontend continua lendo o histórico e que outra execução manual atualiza CME.
+Expected result:
 
-## Limitações e prontidão
+- `anon` and `authenticated` have only `SELECT` on `cme_events` and no privileges on `donki_cache`.
+- `service_role` has `SELECT/INSERT/UPDATE` on CME and `SELECT/INSERT/UPDATE/DELETE` on the cache, without `TRUNCATE`.
 
-- A disponibilidade e cobertura da NASA DONKI são externas. A documentação NASA mostra filtros `startDate`/`endDate` para CME e CMEAnalysis, sem parâmetros de paginação documentados para esses endpoints; por isso o sync limita a janela a 31 datas UTC inclusivas. Consulte [NASA Open APIs](https://api.nasa.gov/) antes de ampliar a janela ou implementar paginação.
-- O proxy mantém cache por 15 minutos e remove entradas com mais de 7 dias em uma rotina sob demanda. A seção `pg_cron` da migration histórica é apenas exemplo comentado; não representa um cron ativo.
-- `donki-proxy` é uma função de leitura pública: CORS restringe navegadores, não autentica consumidores, e hoje não há rate limit por cliente. O limite de intervalo é 365 datas UTC, mas chamadas com intervalos distintos podem consumir a quota NASA; antes de ampliar exposição/uso, configure rate limiting na plataforma ou reduza o limite.
-- Em falha parcial de persistência, batches bem-sucedidos permanecem gravados, o sync retorna HTTP 502 e o workflow falha de forma visível; reexecutar o intervalo é seguro enquanto a constraint única `activity_id` estiver presente.
-- Sem secrets e deploy server-side, a ingestão não funciona. Enquanto a migration de ACL/RLS não estiver aplicada e verificada no alvo, **não assuma** que as tabelas estejam protegidas para clientes; o código local não altera o banco remoto.
-- O projeto é educacional e de portfólio. Faça backup/export conforme a política do mantenedor e revise o destino e o dry-run antes de qualquer migration de produção.
+Verify that the frontend can still read historical data and that another manual execution successfully updates CME records.
 
-## Licença
+## Limitations and Readiness
 
-Projeto educacional e de portfólio.
+- NASA DONKI availability and coverage depend on an external service. NASA documentation lists `startDate`/`endDate` filters for CME and CMEAnalysis but does not document pagination parameters for these endpoints. Therefore, synchronization is limited to 31 inclusive UTC dates. Check the [NASA Open APIs documentation](https://api.nasa.gov/) before expanding the date range or implementing pagination.
+- The proxy maintains a 15-minute cache and removes entries older than 7 days through an on-demand routine. The `pg_cron` section in the historical migration is only a commented example; it does not represent an active cron job.
+- `donki-proxy` is a public read-only function: CORS restricts browser origins but does not authenticate consumers, and there is currently no per-client rate limiting. The date range is limited to 365 UTC days, but requests with different date ranges can consume the NASA API quota. Before expanding exposure or usage, configure platform-level rate limiting or reduce the limit.
+- In case of partial persistence failure, successful batches remain stored, the sync returns HTTP 502, and the workflow visibly fails. Re-running the same date range is safe as long as the unique `activity_id` constraint is present.
+- Without secrets and server-side deployment, ingestion will not work. Until the ACL/RLS migration has been applied and verified on the target database, **do not assume** that the tables are protected for client access. Local code changes do not modify the remote database.
+- This is an educational and portfolio project. Perform backups/exports according to the maintainer's policy and review the target and dry-run output before any production migration.
+
+## License
+
+Educational and portfolio project.
